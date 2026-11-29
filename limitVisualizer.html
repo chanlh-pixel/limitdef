@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-HK"><head><meta charset="utf-8"><title>極限「趨近」視覺化工具</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{font-family:"Microsoft JhengHei",Helvetica,sans-serif;margin:0;background:#f1f1f1;color:#222}
+header{background:#2d70b3;color:#fff;padding:10px 18px;font-size:20px}
+.wrap{display:flex;flex-wrap:wrap;gap:14px;padding:14px}
+.left{flex:2 1 560px}.right{flex:1 1 300px}
+canvas{background:#fff;border:1px solid #ccc;width:100%;max-width:820px;display:block}
+.card{background:#fff;border:1px solid #d5d5d5;border-radius:6px;padding:10px 12px;margin-bottom:12px}
+select,button{font-size:17px;padding:6px 12px;margin:3px;border-radius:6px;border:1px solid #999;background:#fff;cursor:pointer}
+button.sideL.on{background:#c74440;color:#fff;border-color:#c74440}button.sideR.on{background:#2d70b3;color:#fff;border-color:#2d70b3}
+button.primary{background:#2d70b3;color:#fff;border-color:#2d70b3}
+button.nolim{background:#6042a6;color:#fff;border-color:#6042a6}
+table{border-collapse:collapse;width:100%;font-size:16px}
+td,th{border:1px solid #ddd;padding:3px 6px;text-align:center}th{background:#f5f5f5}
+tr.now td{background:#fff3c4;font-weight:bold}
+.big{font-size:19px}
+.tag{display:inline-block;padding:2px 8px;border-radius:10px;font-size:13px;color:#fff}
+.coord{font-size:24px;font-family:Consolas,monospace}
+.ok{color:#388c46;font-weight:bold}.bad{color:#c74440;font-weight:bold}
+#guess{font-size:18px;width:110px;padding:4px 6px;border:2px solid #999;border-radius:6px}
+#guess.good{border-color:#388c46;background:#e9f7ec}#guess.wrong{border-color:#c74440;background:#fdecea}
+#fb{margin-top:6px;font-size:20px}
+</style></head><body>
+<header>極限「趨近」視覺化工具</header>
+<div class="wrap">
+<div class="left">
+ <div class="card">
+  <b>函數：</b><select id="fsel" onchange="pick()"></select>
+  <span id="kind" class="tag" style="display:none"></span>
+  <div class="big" id="fdesc" style="margin-top:6px"></div>
+ </div>
+ <div class="card">
+  <b>① 選擇靠近方向：</b>
+  <button id="bL" class="sideL on" onclick="side('L')">◀ 從左邊靠近（x 比 a 小）</button>
+  <button id="bR" class="sideR" onclick="side('R')">從右邊靠近（x 比 a 大）▶</button>
+ </div>
+ <canvas id="cv" width="820" height="480"></canvas>
+ <div class="card">
+  <b>② 操作：</b>
+  <button class="primary" onclick="doSubBtn()">先代入 x = a</button>
+  <button onclick="prev()">◀ 上一步</button>
+  <button onclick="next()">下一步 ▶</button>
+  <button onclick="play()">▶ 自動播放</button>
+  <button onclick="reset()">↺ 重設</button>
+  速度：<select id="spd"><option value="slow">慢</option><option value="mid" selected>中</option><option value="fast">快</option></select>
+  <div style="margin-top:4px" id="stline"></div>
+ </div>
+</div>
+<div class="right">
+ <div class="card">
+  <b>第一步：代入 x = a</b>
+  <div class="big" id="sub" style="margin-top:4px"></div>
+ </div>
+ <div class="card">
+  <b>移動點的坐標（近似值最多三位小數）</b>
+  <div class="coord" id="pt"></div>
+  <table style="margin-top:6px"><tr><th>x</th><th>y = f(x)</th></tr><tr class="big"><td id="xv"></td><td id="yv"></td></tr></table>
+ </div>
+ <div class="card"><b>已代入的 x（逐步增加）</b><table id="hist"></table></div>
+ <div class="card">
+  <b>兩邊的結果</b>
+  <table><tr><th style="color:#c74440">左邊趨向</th><th style="color:#2d70b3">右邊趨向</th></tr>
+  <tr class="big"><td id="resL">—</td><td id="resR">—</td></tr></table>
+ </div>
+ <div class="card">
+  <b>先預測，再揭曉</b><br>
+  我預測 f(x) 趨向：<input id="guess" onkeydown="if(event.key==='Enter')check()" oninput="clearFb()">
+  <button class="primary" onclick="check()">檢查答案</button><br>
+  <button class="nolim" onclick="noLimit()">沒有極限值（極限不存在）</button>
+  <div id="fb"></div>
+  <div style="margin-top:6px"><button style="font-size:14px;padding:3px 8px;color:#666" onclick="showAns()">顯示答案</button></div>
+  <div id="ans" class="big" style="color:#555"></div>
+ </div>
+</div></div>
+<script>
+const NEAR=[0.1,0.05,0.01,0.001];
+const ZW=0.15;
+const SPEED={slow:{move:1800,hold:1200,cam:1800,pre:700},mid:{move:1200,hold:800,cam:1400,pre:500},fast:{move:500,hold:500,cam:700,pre:300}};
+const sp=()=>SPEED[document.getElementById('spd').value];
+const BAD="<div class='bad'>✗ 不能代入！</div>圖像在附近明明有走勢，我們需要新工具：<b>極限</b>——看 x 靠近 a 時，f(x) 趨向什麼數。";
+const jf=x=>x<3?4.5-(x-1)*(x-1)/8:(x-4)*(x-4)/2+1.5;
+const df=x=>x===3?1:(x<3?x+1:4+2*(x-3)*(6-x));
+const F=[
+ {n:"① f(x)=2x+1，x 趨向 3",k:"連續",f:x=>2*x+1,a:3,L:7,w:2,g0:1,ok:true,sx:"f(3) = 2(3)+1 = 7",d:"f(x)=2x+1，看 x 靠近 3"},
+ {n:"② f(x)=x²，x 趨向 2",k:"連續",f:x=>x*x,a:2,L:4,w:2,g0:1,ok:true,sx:"f(2) = 2² = 4",d:"f(x)=x²，看 x 靠近 2"},
+ {n:"③ f(x)=x²−4x+5，x 趨向 3",k:"連續",f:x=>x*x-4*x+5,a:3,L:2,w:2,g0:1,ok:true,sx:"f(3) = 9−12+5 = 2",d:"f(x)=x²−4x+5，看 x 靠近 3"},
+ {n:"④ f(x)=(x²−4)/(x−2)，x 趨向 2",k:"0/0",f:x=>x===2?NaN:(x*x-4)/(x-2),a:2,L:4,w:2,g0:1,ok:false,sx:"分子：2²−4 = 0<br>分母：2−2 = 0<br>f(2) = 0/0",d:"f(x)=(x²−4)/(x−2)，看 x 靠近 2"},
+ {n:"⑤ f(x)=(x²−x−6)/(x−3)，x 趨向 3",k:"0/0",f:x=>x===3?NaN:(x*x-x-6)/(x-3),a:3,L:5,w:2,g0:1,ok:false,sx:"分子：3²−3−6 = 0<br>分母：3−3 = 0<br>f(3) = 0/0",d:"f(x)=(x²−x−6)/(x−3)，看 x 靠近 3"},
+ {n:"⑥ f(x)=(2x−2)/(x²−x)，x 趨向 1",k:"0/0",f:x=>x===1?NaN:(2*x-2)/(x*x-x),a:1,L:2,w:0.6,g0:0.5,ok:false,sx:"分子：2(1)−2 = 0<br>分母：1²−1 = 0<br>f(1) = 0/0",d:"f(x)=(2x−2)/(x²−x)，看 x 靠近 1（起點 0.5 / 1.5，因為 x=0 時式子無定義）"},
+ {n:"⑦ 有極限，但與代入值不同（課本圖），x 趨向 3",k:"不同",f:df,fc:x=>x===3?NaN:df(x),a:3,L:4,w:2,g0:1,ok:true,sx:"題目規定 f(3) = 1（圖中的實心點）",d:"x<3 時 f(x)=x+1；x>3 時 f(x)=4+2(x−3)(6−x)；f(3)=1，看 x 靠近 3",note:"f(x) 趨向 4，但 f(3) = 1　→ 極限值 ≠ 代入值"},
+ {n:"⑧ 跳躍函數（課本圖），x 趨向 3",k:"左右不同",f:jf,fc:x=>x===3?NaN:jf(x),a:3,L:null,hole:4,w:2,g0:1,ok:true,sx:"x ≥ 3 時用 f(x) = (x−4)²/2 + 1.5<br>f(3) = 0.5 + 1.5 = 2",d:"x<3 時 f(x)=4.5−(x−1)²/8；x≥3 時 f(x)=(x−4)²/2+1.5，看 x 靠近 3",note:"左邊趨向 4，右邊趨向 2　→ 兩邊不同，極限不存在"},
+ {n:"⑨ f(x)=1/(x−3)，x 趨向 3",k:"無限",f:x=>x===3?NaN:1/(x-3),a:3,L:null,w:2,g0:1,ok:false,tag:"代入得 1/0",dynY:true,noZoom:true,sx:"分子：1<br>分母：3−3 = 0<br>f(3) = 1/0",bad:"<div class='bad'>✗ 不能代入！</div>分母是 0，1÷0 沒有意義（這次分子不是 0，不是 0/0）。那麼靠近 3 時，f(x) 去哪裡？",d:"f(x)=1/(x−3)，看 x 靠近 3（函數值變得很大，x 軸和 y 軸會一同縮小，讓點的坐標留在畫面內）",note:"左邊 f(x) 愈來愈負，右邊愈來愈正，兩邊都不趨向任何一個數　→ 極限不存在"}
+];
+const col={"連續":"#388c46","0/0":"#e67e22","不同":"#388c46","左右不同":"#6042a6","無限":"#e67e22"};
+const RED="#c74440",BLUE="#2d70b3";
+const sel=document.getElementById('fsel');F.forEach((o,i)=>sel.add(new Option(o.n,i)));
+let cur=F[0],S='L',step=0,subd=false,res={L:null,R:null},view=null,timer=null,raf=null;
+const cv=document.getElementById('cv'),g=cv.getContext('2d');
+const r3=v=>Math.round(v*1000)/1000;
+const ex=v=>(+v.toFixed(6)).toString();
+const fmt=v=>{if(v===undefined||isNaN(v))return '無定義';
+ if(Math.abs(v)<5e-4)v=0;
+ return Math.abs(v-r3(v))<1e-9?(+v.toFixed(3)).toString():v.toFixed(3);};
+const gaps=()=>[cur.g0].concat(NEAR);
+const xAtStep=i=>r3(S==='L'?cur.a-gaps()[i]:cur.a+gaps()[i]);
+const ease=p=>p<0.5?2*p*p:1-Math.pow(-2*p+2,2)/2;
+const fc=x=>(cur.fc||cur.f)(x);
+function stop(){clearTimeout(timer);cancelAnimationFrame(raf);}
+function animate(dur,fn,done){const t0=performance.now();const fr=t=>{const p=Math.min(1,(t-t0)/dur);fn(ease(p));if(p<1)raf=requestAnimationFrame(fr);else if(done)done();};raf=requestAnimationFrame(fr);}
+function niceCeil(m){const p=Math.pow(10,Math.floor(Math.log10(m)));const c=m/p;return (c<=1?1:c<=2?2:c<=3?3:c<=5?5:10)*p;}
+function viewStep(i){
+ let m=8;for(let k=0;k<=i;k++){const y=cur.f(xAtStep(k));if(isFinite(y))m=Math.max(m,Math.abs(y)*1.3);}
+ const R=niceCeil(m),k=R/8;
+ return {xmin:cur.a-cur.w*k,xmax:cur.a+cur.w*k,ymin:-R,ymax:R};}
+function viewW(w,inc,side){
+ const a=cur.a,xmin=a-w,xmax=a+w;
+ let ys=[];
+ let lo0=xmin,hi0=xmax;const jump=side&&cur.k==="左右不同";
+ if(jump){if(side==='L')hi0=a;else lo0=a;}
+ for(let i=0;i<=300;i++){const y=fc(lo0+(hi0-lo0)*i/300);if(isFinite(y))ys.push(y);}
+ if(inc&&cur.k==="不同")ys.push(cur.f(a));
+ if(jump)ys.push(side==='L'?cur.hole:cur.f(a));
+ const lo=Math.min(...ys),hi=Math.max(...ys);
+ const r=Math.max(hi-lo,1e-9)*0.6,m=(lo+hi)/2;
+ return {xmin,xmax,ymin:m-r,ymax:m+r};}
+function lerpView(A,B,t){return {xmin:A.xmin+(B.xmin-A.xmin)*t,xmax:A.xmax+(B.xmax-A.xmax)*t,ymin:A.ymin+(B.ymin-A.ymin)*t,ymax:A.ymax+(B.ymax-A.ymax)*t};}
+function clearFb(){const gi=document.getElementById('guess');gi.className='';document.getElementById('fb').innerHTML='';}
+function check(){
+ const gi=document.getElementById('guess'),fb=document.getElementById('fb');
+ const raw=gi.value.trim().replace(/，/g,'').replace(/　/g,'').replace(/[−–]/g,'-');
+ if(!raw){gi.className='';fb.innerHTML="<span style='color:#888;font-size:16px'>請先輸入你的預測</span>";return;}
+ let good=false;
+ if(cur.L===null){good=/不存在|dne|none|無|没有|沒有|左右不同|does\s*not/i.test(raw);}
+ else{good=/^[-+]?\d*\.?\d+$/.test(raw)&&Math.abs(parseFloat(raw)-cur.L)<1e-6;}
+ if(good){gi.className='good';fb.innerHTML="<span class='ok'>✓ 答對了！</span>";showAns();}
+ else{gi.className='wrong';fb.innerHTML="<span class='bad'>✗ 再試一次</span>";document.getElementById('ans').textContent='';}
+}
+function noLimit(){document.getElementById('guess').value='不存在';check();}
+function showAns(){document.getElementById('ans').textContent=cur.note||("f(x) 趨向 "+cur.L);}
+function side(s){stop();S=s;document.getElementById('bL').className='sideL'+(s==='L'?' on':'');document.getElementById('bR').className='sideR'+(s==='R'?' on':'');step=0;render();}
+function pick(){stop();cur=F[+sel.value];res={L:null,R:null};step=0;subd=false;
+ document.getElementById('fdesc').textContent=cur.d;
+ document.getElementById('kind').style.display='none';
+ document.getElementById('guess').value='';clearFb();document.getElementById('ans').textContent='';
+ render();}
+function doSub(){subd=true;step=0;
+ const t=document.getElementById('kind');t.style.display='inline-block';t.textContent=cur.tag||(cur.ok?"可以代入":"代入得 0/0");t.style.background=cur.ok?col["連續"]:col["0/0"];
+ render();}
+function doSubBtn(){stop();doSub();}
+function reset(){stop();step=0;subd=false;document.getElementById('kind').style.display='none';res={L:null,R:null};render();}
+function prev(){stop();if(step>0){step--;render();}}
+function next(){stop();if(!subd)doSub();else if(step<NEAR.length)moveTo(step+1);}
+function play(){stop();reset();
+ const go=()=>{if(step<NEAR.length)timer=setTimeout(()=>moveTo(step+1,go),sp().hold);};
+ timer=setTimeout(()=>{doSub();timer=setTimeout(go,Math.max(2200,sp().hold*2));},sp().hold);}
+function moveTo(i,cb){
+ const x0=xAtStep(step),x1=xAtStep(i),needZoom=(step===0&&!cur.noZoom);
+ const vA=cur.dynY?viewStep(step):null,vB=cur.dynY?viewStep(i):null;
+ animate(sp().move,p=>{const xx=x0+(x1-x0)*p,yy=cur.f(xx);
+   if(cur.dynY)view=lerpView(vA,vB,p);
+   document.getElementById('pt').textContent="("+fmt(xx)+" , "+fmt(yy)+")";
+   document.getElementById('xv').textContent=fmt(xx);document.getElementById('yv').textContent=fmt(yy);
+   draw(xx,yy,false);},
+  ()=>{
+   if(needZoom){
+     step=i;const px=xAtStep(i),py=cur.f(px);
+     document.getElementById('stline').innerHTML="第 <b>"+step+"</b> 步 / 共 "+NEAR.length+" 步（鏡頭放大中…）";
+     const A=viewW(cur.w,true),B=viewW(ZW,false,S);
+     view=A;draw(px,py,true);fillText(px,py);
+     timer=setTimeout(()=>{
+       animate(sp().cam,p=>{view=lerpView(A,B,p);draw(px,py,true);},()=>{render();if(cb)cb();});
+     },sp().pre);
+   } else {step=i;render();if(cb)cb();}
+  });}
+function fillText(x,y){
+ document.getElementById('xv').textContent=fmt(x);document.getElementById('yv').textContent=fmt(y);
+ const pt=document.getElementById('pt');pt.textContent="("+fmt(x)+" , "+fmt(y)+")";pt.style.color=S==='L'?RED:BLUE;}
+function render(){
+ view=cur.dynY?viewStep(step):((step>=1&&!cur.noZoom)?viewW(ZW,false,S):viewW(cur.w,true));
+ const sb=document.getElementById('sub');
+ if(!subd){sb.innerHTML="<span style='color:#888'>（尚未代入。先試試把 x = "+cur.a+" 代入，按「先代入 x = a」）</span>";
+  document.getElementById('stline').innerHTML="<b>第 0 步</b>：先代入 x = a";
+  document.getElementById('pt').textContent="";document.getElementById('xv').textContent="";document.getElementById('yv').textContent="";
+  document.getElementById('hist').innerHTML="<tr><th>x</th><th>f(x)</th></tr>";
+  document.getElementById('resL').textContent='—';document.getElementById('resR').textContent='—';
+  draw(NaN,NaN,false);return;}
+ sb.innerHTML=cur.sx+"<br>"+(cur.ok?"<span class='ok'>✓ 可以代入</span>，代入點為 ("+ex(cur.a)+", "+ex(cur.f(cur.a))+")<br><span style='font-size:15px'>接下來看 x 靠近 "+cur.a+" 時，f(x) 去向哪裡。</span>":(cur.bad||BAD));
+ const x=xAtStep(step),y=cur.f(x);
+ document.getElementById('stline').innerHTML=step===0?"<b>起點</b>（先由較遠的位置開始，按「下一步」開始靠近）":"第 <b>"+step+"</b> 步 / 共 "+NEAR.length+" 步";
+ fillText(x,y);
+ if(step>0)res[S]=y;
+ document.getElementById('resL').textContent=res.L===null?'—':fmt(res.L);document.getElementById('resR').textContent=res.R===null?'—':fmt(res.R);
+ let h="<tr><th>x</th><th>f(x)</th></tr>";
+ for(let i=0;i<=step;i++){const xx=xAtStep(i);h+="<tr"+(i===step?" class='now'":"")+"><td>"+fmt(xx)+(i===0?"（起點）":"")+"</td><td>"+fmt(cur.f(xx))+"</td></tr>";}
+ document.getElementById('hist').innerHTML=h;
+ draw(x,y,true);}
+function niceStep(range){const raw=range/8,p=Math.pow(10,Math.floor(Math.log10(raw))),m=raw/p;return (m<1.5?1:m<3.5?2:m<7.5?5:10)*p;}
+function lab(v,step){const dec=Math.max(0,-Math.floor(Math.log10(step)));return (+v.toFixed(Math.min(dec+1,10))).toString();}
+function halo(txt,x,y,color,font){g.font=font||"13px Helvetica";g.lineWidth=4;g.strokeStyle="#fff";g.strokeText(txt,x,y);g.fillStyle=color;g.fillText(txt,x,y);}
+function openDot(X0,Y0){g.fillStyle="#fff";g.strokeStyle=BLUE;g.lineWidth=2.5;g.beginPath();g.arc(X0,Y0,6.5,0,7);g.fill();g.stroke();}
+function sampleXs(xmin,xmax,a){
+ const xs=[];for(let i=0;i<=1600;i++)xs.push(xmin+(xmax-xmin)*i/1600);
+ if(cur.dynY){const rg=Math.max(a-xmin,xmax-a);for(let j=0;j<=240;j++){const d=rg*Math.pow(10,-6*j/240);xs.push(a-d);xs.push(a+d);}}
+ xs.sort((p,q)=>p-q);return xs;}
+function draw(px,py,labels){
+ const W=cv.width,H=cv.height,a=cur.a,f=cur.f,cl=S==='L'?RED:BLUE;
+ const {xmin,xmax,ymin,ymax}=view;
+ const X=x=>(x-xmin)/(xmax-xmin)*W,Y=y=>H-(y-ymin)/(ymax-ymin)*H;
+ const sx=niceStep(xmax-xmin),sy=niceStep(ymax-ymin);
+ g.clearRect(0,0,W,H);
+ const grid=(s,min,max,vert)=>{
+  for(let v=Math.ceil(min/(s/5))*(s/5);v<=max;v+=s/5){const major=Math.abs(v/s-Math.round(v/s))<1e-6;
+   g.strokeStyle=major?"#cfcfcf":"#ececec";g.lineWidth=major?1:0.7;g.beginPath();
+   if(vert){g.moveTo(X(v),0);g.lineTo(X(v),H);}else{g.moveTo(0,Y(v));g.lineTo(W,Y(v));}g.stroke();}};
+ grid(sx,xmin,xmax,true);grid(sy,ymin,ymax,false);
+ const ax=Math.min(Math.max(0,xmin),xmax),ay=Math.min(Math.max(0,ymin),ymax);
+ g.strokeStyle="#444";g.lineWidth=1.6;g.beginPath();g.moveTo(0,Y(ay));g.lineTo(W,Y(ay));g.moveTo(X(ax),0);g.lineTo(X(ax),H);g.stroke();
+ for(let v=Math.ceil(xmin/sx)*sx;v<=xmax;v+=sx){if(Math.abs(v)<1e-9*sx)continue;halo(lab(v,sx),X(v)-10,Math.min(Math.max(Y(ay)+16,14),H-6),"#444");}
+ for(let v=Math.ceil(ymin/sy)*sy;v<=ymax;v+=sy){if(Math.abs(v)<1e-9*sy)continue;halo(lab(v,sy),Math.min(Math.max(X(ax)-40,2),W-46),Y(v)+4,"#444");}
+ g.strokeStyle=BLUE;g.lineWidth=3;g.beginPath();let pen=false,prev=null;
+ for(const x of sampleXs(xmin,xmax,a)){const y=fc(x);
+  if(!isFinite(y)){pen=false;continue;}
+  if(!cur.dynY&&pen&&Math.abs(y-prev)>(ymax-ymin)*0.5)pen=false;
+  if(cur.dynY&&pen&&((y>0)!==(prev>0)))pen=false;
+  if(!pen){g.moveTo(X(x),Y(y));pen=true;}else g.lineTo(X(x),Y(y));prev=y;}
+ g.stroke();
+ g.setLineDash([6,5]);g.strokeStyle="#888";g.lineWidth=1.2;g.beginPath();g.moveTo(X(a),0);g.lineTo(X(a),H);g.stroke();g.setLineDash([]);
+ halo("x = "+a,X(a)+6,16,"#555","14px Helvetica");
+ if(subd){
+  if(cur.k==="0/0"){openDot(X(a),Y(cur.L));
+   halo("("+ex(a)+", ？) 算不到（空心洞）",X(a)+12,Y(cur.L)+26,BLUE,"bold 14px Helvetica");}
+  else if(cur.k==="無限"){halo("("+ex(a)+", ？) 1 ÷ 0 算不到",X(a)+12,H/2+30,BLUE,"bold 14px Helvetica");}
+  else if(cur.k==="不同"||cur.k==="左右不同"){
+   const hy=cur.k==="不同"?cur.L:cur.hole;
+   if(Y(hy)>8&&Y(hy)<H-8)openDot(X(a),Y(hy));
+   const fa=f(a),yy=Y(fa);
+   if(yy>12&&yy<H-12){g.fillStyle=BLUE;g.beginPath();g.arc(X(a),yy,6,0,7);g.fill();halo("代入點 ("+ex(a)+", "+ex(fa)+")",X(a)+12,yy+26,BLUE,"bold 15px Helvetica");}
+   else halo("代入點 ("+ex(a)+", "+ex(fa)+") 在畫面"+(yy>=H-12?"下方 ↓":"上方 ↑"),X(a)+12,yy>=H-12?H-12:24,BLUE,"bold 14px Helvetica");}
+  else{const fa=f(a);g.fillStyle=BLUE;g.beginPath();g.arc(X(a),Y(fa),6,0,7);g.fill();
+   halo("代入點 ("+ex(a)+", "+ex(fa)+")",X(a)+12,Y(fa)+26,BLUE,"bold 15px Helvetica");}}
+ if(isFinite(py)){
+  const raw=Y(py),yp=Math.min(Math.max(raw,16),H-16),off=raw<16?"↑":(raw>H-16?"↓":"");
+  g.strokeStyle=cl;g.lineWidth=1.3;g.setLineDash([5,4]);
+  g.beginPath();g.moveTo(X(px),Y(ay));g.lineTo(X(px),yp);g.lineTo(X(ax),yp);g.stroke();g.setLineDash([]);
+  g.fillStyle=cl;g.beginPath();g.arc(X(px),Y(ay),4,0,7);g.fill();g.beginPath();g.arc(X(ax),yp,4,0,7);g.fill();
+  if(labels){halo(fmt(px),X(px)+6,Y(ay)-8,cl,"bold 14px Helvetica");
+   if(!off)halo(fmt(py),Math.min(X(ax)+8,W-70),yp-8,cl,"bold 14px Helvetica");}
+  g.fillStyle=cl;g.strokeStyle="#fff";g.lineWidth=2.5;g.beginPath();g.arc(X(px),yp,8,0,7);g.stroke();g.fill();
+  if(labels){const tx=S==='L'?X(px)-170:X(px)+14;halo("("+fmt(px)+", "+fmt(py)+")"+(off?" "+off+" 超出畫面":""),Math.max(4,Math.min(tx,W-190)),off==="↓"?yp-16:yp+(off==="↑"?26:-14),cl,"bold 15px Helvetica");}}
+}
+pick();
+</script></body></html>
